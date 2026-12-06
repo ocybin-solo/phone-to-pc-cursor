@@ -1,0 +1,14 @@
+# Saved presets and layouts live next to the receiver; keep them out of the repo
+touch-cursor-state.json
+touch-cursor-state.tmp
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Packaging output (if you build an executable later)
+build/
+dist/
+*.spec

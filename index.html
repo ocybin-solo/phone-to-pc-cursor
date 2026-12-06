@@ -1,0 +1,1117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-visual">
+<meta name="theme-color" content="#0c0e13">
+<title>Touch Cursor</title>
+<style>
+  :root{
+    --bg:#0c0e13; --panel:#151922; --line:#2a3244; --text:#e8ecf4; --dim:#8a95aa;
+    --mouse:#5eead4; --scroll:#fbbf24; --key:#a5b4fc; --padbg:#232b38; --btnbg:#171c25;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font:14px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;overscroll-behavior:none}
+  body{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+
+  #app{position:fixed;inset:0}
+  #vis{position:fixed;inset:0;pointer-events:none}      /* everything you see; rotated 180deg when flipped */
+  #vis.flipped{transform:rotate(180deg)}
+  #vis .ui{pointer-events:auto}
+  #vis #status{pointer-events:none}
+  #shift{position:fixed;inset:0;pointer-events:none}    /* the canvas; pushed up when the keyboard is open */
+
+  #stage{position:fixed;inset:0;touch-action:none;
+    background:radial-gradient(circle at 50% 50%, rgba(94,234,212,.05), transparent 60%),var(--bg)}
+  #hint{position:fixed;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;
+    color:var(--dim);font-size:18px;pointer-events:none;padding:0 24px}
+  #hint small{display:block;margin-top:6px;font-size:13px;opacity:.8}
+
+  /* the "world": same size as the screen; scaled down into a mock screen while editing */
+  #layer{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none}
+  #layer.mock{background:#10151e;outline:2px solid #3a4560;border-radius:4px}
+  #items{position:absolute;inset:0}
+  .btn{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;
+    border:2px solid var(--c);color:var(--c);background:color-mix(in srgb,var(--c) 12%,transparent);
+    border-radius:18px;font-weight:700;font-size:18px;pointer-events:none;overflow:hidden;
+    transition:background .06s,transform .06s,opacity .2s}
+  .btn.mouse{--c:var(--mouse)} .btn.scroll{--c:var(--scroll);border-radius:999px} .btn.key{--c:var(--key)}
+  .btn.pad{--c:var(--mouse);border:1.5px dashed color-mix(in srgb,var(--c) 55%,transparent);
+    background:color-mix(in srgb,var(--c) 5%,transparent);color:var(--dim);font-size:13px;font-weight:500;border-radius:14px}
+  .btn.wheel{--c:#d65db1;--sc:#d65db1;border:0;background:none;border-radius:50%;overflow:visible;transition:opacity .2s}
+  .btn.pad{--sc:var(--mouse)}
+  .btn.pad svg{position:absolute;left:-1.5px;top:-1.5px}
+  .wmouse{fill:var(--dim);font-size:13px;font-weight:500;text-anchor:middle;dominant-baseline:central;pointer-events:none}
+  .btn.wheel svg{display:block;overflow:visible}
+  .wpad{fill:var(--padbg);stroke:var(--line);stroke-width:2;opacity:.92}
+  .wcore{fill:none;stroke:var(--line);stroke-width:2;stroke-dasharray:5 4}
+  .ws path,.ws rect{fill:var(--btnbg);stroke:var(--sc);stroke-width:2}
+  .ws text{fill:var(--text);font-weight:600;text-anchor:middle;dominant-baseline:central}
+  .ws.on path,.ws.on rect{fill:var(--sc)} .ws.on text{fill:#12151c}
+  .ws.sel path,.ws.sel rect{stroke:#fff;stroke-width:4}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .grid2 label{font-size:12px;color:var(--dim)}
+  .sub{margin:12px 0 4px;padding-top:8px;border-top:1px solid var(--line);color:var(--dim);font-size:12px}
+  .btn.idle{opacity:.35}
+  .btn.on{background:color-mix(in srgb,var(--c) 45%,transparent);transform:translate(-50%,-50%) scale(.96)}
+  .btn.sel{outline:3px dashed #fff;outline-offset:4px}
+  #anchor{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border:3px dashed var(--dim);
+    border-radius:50%;display:none}
+
+  /* hidden field that summons the phone keyboard */
+  #kb{position:fixed;left:0;top:0;width:40px;height:20px;opacity:0;border:0;padding:0;font-size:16px;z-index:1}
+
+  .ui{position:fixed;z-index:5}
+  #status{left:calc(10px + env(safe-area-inset-left));top:calc(8px + env(safe-area-inset-top));
+    display:flex;align-items:center;gap:8px;color:var(--dim);font-size:12px;pointer-events:none}
+  #dot{width:9px;height:9px;border-radius:50%;background:#ef4444}
+  #dot.ok{background:#22c55e}
+  .iconbtn{top:calc(6px + env(safe-area-inset-top));width:44px;height:44px;padding:0;border-radius:12px;
+    border:1px solid var(--line);background:rgba(21,25,34,.8);color:var(--text);font-size:21px;opacity:.7}
+  #gear{right:calc(10px + env(safe-area-inset-right))}
+  #kbbtn{right:calc(62px + env(safe-area-inset-right))}
+  #kbbtn.live{opacity:1;border-color:var(--key);color:var(--key)}
+
+  /* menu: bottom third in portrait, left third in landscape */
+  #panel{left:0;right:0;bottom:0;height:34vh;overflow:auto;touch-action:pan-y;
+    background:var(--panel);border-top:1px solid var(--line);
+    padding:0 calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left))}
+  @media (orientation:landscape){
+    #panel{right:auto;top:0;height:auto;width:34vw;border-top:0;border-right:1px solid var(--line);padding-bottom:12px}
+  }
+  #panel[hidden]{display:none}
+  .tabs{position:sticky;top:0;z-index:2;display:flex;gap:5px;padding:8px 0;background:var(--panel)}
+  .tabs button{flex:1;min-width:0;min-height:40px;padding:6px 4px;font-size:13px}
+  .tabs .tab.on{border-color:var(--mouse);color:var(--mouse)}
+  .field{margin:8px 0}
+  .lab{display:flex;justify-content:space-between;color:var(--dim);font-size:12px;margin-bottom:4px}
+  .field input[type=range]{width:100%;margin:0}
+  input[type=text],select{width:100%;background:#0f1218;color:var(--text);border:1px solid var(--line);
+    border-radius:8px;padding:8px;font:inherit;font-size:16px}
+  .chk{display:flex;align-items:center;gap:10px;margin:10px 0}
+  .chk input{width:20px;height:20px;flex:0 0 auto}
+  .pick{display:flex;align-items:center;gap:6px;margin:4px 0 6px}
+  .pick button{flex:0 0 44px;padding:0}
+  #pickName{flex:1;text-align:center;color:var(--dim)}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  button{font:inherit;color:var(--text);background:#1d2330;border:1px solid var(--line);border-radius:10px;
+    padding:8px 12px;min-height:40px}
+  button:disabled{opacity:.4}
+  button.primary{background:var(--mouse);color:#06241f;border-color:var(--mouse);font-weight:700;flex:0 0 auto}
+  button.danger{color:#fca5a5}
+  button.preset{display:block;width:100%;text-align:left;margin:4px 0}
+  button.preset.on{border-color:var(--mouse);color:var(--mouse)}
+  .note{color:var(--dim);font-size:12px;margin:6px 0}
+</style>
+</head>
+<body>
+
+<div id="app">
+  <div id="stage"></div>
+  <div id="vis">
+  <div id="shift">
+  <div id="layer"><div id="items"></div><div id="anchor"></div></div>
+  <div id="hint">Touch anywhere to start moving the cursor<small>Your buttons will appear around that finger</small></div>
+  </div>
+
+  <div id="status" class="ui"><span id="dot"></span><span id="statusText">Connecting…</span></div>
+  <button id="kbbtn" class="ui iconbtn" aria-label="Keyboard">⌨</button>
+  <button id="gear" class="ui iconbtn" aria-label="Menu">⚙</button>
+
+  <div id="panel" class="ui" hidden>
+    <div class="tabs">
+      <button id="tabB" class="tab on">Buttons</button>
+      <button id="tabP" class="tab">Pointer</button>
+      <button id="tabS" class="tab">Presets</button>
+      <button id="done" class="primary">Done</button>
+    </div>
+    <p id="ctx" class="note"></p>
+
+    <div id="paneB">
+      <div class="pick"><button id="prev" aria-label="Previous">◀</button><span id="pickName"></span><button id="next" aria-label="Next">▶</button></div>
+      <div id="selbox" hidden>
+        <div class="field" id="lblField"><div class="lab"><label for="lbl">Label</label></div><input id="lbl" type="text" maxlength="12"></div>
+        <div class="field" id="actField"><div class="lab"><label for="act">Action</label></div>
+          <select id="act">
+            <option value="left">Left click</option>
+            <option value="right">Right click</option>
+            <option value="middle">Middle click</option>
+            <option value="scroll">Scroll wheel zone</option>
+            <option value="key">Keyboard key</option>
+            <option value="keyboard">Show / hide phone keyboard</option>
+            <option value="pad">Mouse area (cursor can only start here)</option>
+          </select></div>
+        <div class="field" id="keyrow"><div class="lab"><label for="key">Key</label></div><input id="key" type="text" placeholder="a, shift, ctrl, space, f5…"></div>
+        <div class="field" id="posField"><div class="lab"><label for="pos">Position</label></div>
+          <select id="pos">
+            <option value="follow">Follows the cursor finger</option>
+            <option value="landed">Stays where the finger first landed</option>
+            <option value="fixed">Fixed on the screen</option>
+          </select></div>
+        <label class="chk" id="stickyField"><input id="sticky" type="checkbox">Stay pressed if the finger slides off</label>
+        <div class="field"><div class="lab"><label for="w" id="wlab">Width</label><output id="wO"></output></div><input id="w" type="range" min="40" max="260" step="2"></div>
+        <div class="field" id="hField"><div class="lab"><label for="h">Height</label><output id="hO"></output></div><input id="h" type="range" min="40" max="320" step="2"></div>
+        <div id="wbox" hidden>
+          <div class="pick"><button id="wless" aria-label="Fewer buttons">−</button><span id="wcnt" style="flex:1;text-align:center;color:var(--dim)"></span><button id="wmore" aria-label="More buttons">+</button></div>
+          <div class="field" id="wrotF"><div class="lab"><label for="wrot">Rotate</label><output id="wrotO"></output></div><input id="wrot" type="range" min="-180" max="180" step="1"></div>
+          <div class="field" id="winnerF"><div class="lab"><label for="winner">Center size</label><output id="winnerO"></output></div><input id="winner" type="range" min="30" max="90" step="1"></div>
+          <div class="field" id="wedgeF"><div class="lab"><label for="wedge">Edge thickness</label><output id="wedgeO"></output></div><input id="wedge" type="range" min="24" max="140" step="2"></div>
+          <div id="wslotBox">
+            <div class="sub">Button (tap one on the mock, or step with ◀ ▶)</div>
+            <div class="pick"><button id="wsprev" aria-label="Previous button">◀</button><span id="wsname" style="flex:1;text-align:center;color:var(--dim)"></span><button id="wsnext" aria-label="Next button">▶</button></div>
+            <div class="field"><div class="lab"><label for="wslab">Label</label></div><input id="wslab" type="text" maxlength="8"></div>
+            <div class="field"><div class="lab"><label for="wsa">Action</label></div>
+              <select id="wsa"><option value="none">Nothing</option><option value="left">Left click</option><option value="right">Right click</option><option value="middle">Middle click</option><option value="key">Keyboard key</option></select></div>
+            <div class="field" id="wskRow"><div class="lab"><label for="wsk">Key</label></div><input id="wsk" type="text" placeholder="1, q, shift, f5…"></div>
+          </div>
+          <p class="note" id="wnote"></p>
+        </div>
+        <div class="actions"><button id="del" class="danger">Delete</button></div>
+      </div>
+      <p id="selhint" class="note">The small screen above is your whole screen. Tap an item and drag it anywhere on it. Drag empty space to move the dashed cursor-finger marker.</p>
+      <div class="actions"><button id="add">Add button</button><button id="adddpad">Add WASD D-pad</button><button id="addwheel">Add wheel</button><button id="addpad">Add mouse area</button><button id="reset">Reset layout</button></div>
+    </div>
+
+    <div id="paneP" hidden>
+      <div class="field"><div class="lab"><label for="sens">Cursor speed</label><output id="sensO"></output></div><input id="sens" type="range" min="0.4" max="4" step="0.1"></div>
+      <label class="chk"><input id="ball" type="checkbox">Cursor glides after a flick (trackball)</label>
+      <div class="field"><div class="lab"><label for="friction">Cursor friction (higher = stops sooner)</label><output id="frictionO"></output></div><input id="friction" type="range" min="0.5" max="12" step="0.5"></div>
+      <div class="field"><div class="lab"><label for="step">Scroll step (px per tick)</label><output id="stepO"></output></div><input id="step" type="range" min="8" max="60" step="1"></div>
+      <label class="chk"><input id="sball" type="checkbox">Scroll wheel glides after a flick</label>
+      <div class="field"><div class="lab"><label for="sfriction">Scroll friction (higher = stops sooner)</label><output id="sfrictionO"></output></div><input id="sfriction" type="range" min="0.5" max="12" step="0.5"></div>
+      <label class="chk"><input id="accel" type="checkbox">Speed up fast swipes</label>
+      <label class="chk"><input id="stay" type="checkbox">Keep buttons visible after lifting</label>
+      <label class="chk"><input id="tap" type="checkbox">Quick tap in a mouse area = left click</label>
+      <label class="chk"><input id="invert" type="checkbox">Reverse scroll direction</label>
+      <label class="chk"><input id="flip" type="checkbox">Flip screen 180° (this device only)</label>
+      <div class="actions"><button id="fs">Fullscreen on / off</button></div>
+    </div>
+
+    <div id="paneS" hidden>
+      <div id="presetList"></div>
+      <div class="actions"><button id="pNew">Save as new</button><button id="pRen">Rename</button><button id="pDel" class="danger">Delete</button></div>
+      <div class="actions"><button id="pCopy"></button></div>
+      <div class="actions"><button id="pTwo">New two-handed preset</button><button id="pStart">Restore starter presets</button></div>
+      <p class="note">A preset keeps a separate portrait and landscape layout, plus its pointer settings. Presets are saved on the PC running the receiver.</p>
+    </div>
+  </div>
+  </div>
+</div>
+
+<input id="kb" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="enter" aria-label="Keyboard input">
+
+<script>
+(() => {
+  'use strict';
+  const $ = s => document.querySelector(s);
+  const vis = $('#vis'), shiftEl = $('#shift'), stage = $('#stage'), layer = $('#layer'), items = $('#items'),
+        anchorEl = $('#anchor'), hint = $('#hint'), kb = $('#kb');
+  const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+  const clone = o => JSON.parse(JSON.stringify(o));
+
+  /* ---------- data: presets -> per-orientation layouts + settings ---------- */
+  const DEFAULT_LAYOUT = [
+    { id:'left',   label:'', action:'left',   key:'', pos:'follow', dx:-100, dy: 30, w: 92, h: 92 },
+    { id:'right',  label:'', action:'right',  key:'', pos:'follow', dx: 100, dy: 30, w: 92, h: 92 },
+    { id:'middle', label:'', action:'middle', key:'', pos:'follow', dx:   0, dy:-90, w: 72, h: 52 },
+    { id:'scroll', label:'', action:'scroll', key:'', pos:'follow', dx: 190, dy:-40, w: 62, h:180 }
+  ];
+  const DEFAULT_SETTINGS = { sens:1.6, accel:true, stay:true, tap:true, invert:false, step:22,
+                             ball:false, friction:4, sball:false, sfriction:3 };
+  const STATE_KEY = 'touchcursor-v2', FLIP_KEY = 'touchcursor-flip';
+  const load = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
+  const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+  const uid = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+
+  function makePreset(name) {
+    return { id:uid(), name, layouts:{ portrait:clone(DEFAULT_LAYOUT), landscape:clone(DEFAULT_LAYOUT) }, settings:clone(DEFAULT_SETTINGS) };
+  }
+  /* starter layouts, tidied from the photos; sizes are fractions of the screen so they fit any phone */
+  const fixedItem = (id, action, fx, fy, fw, fh, W, H) =>
+    ({ id, label:'', action, key:'', pos:'fixed', fx, fy, w:Math.round(fw * W), h:Math.round(fh * H) });
+  function starterLandscape(W, H) {
+    const y = 0.495, h = 0.63;                       // one shared top and bottom edge
+    return [
+      fixedItem('s-pad', 'pad', 0.773, y, 0.293, h, W, H),
+      fixedItem('s-m', 'middle', 0.075, y, 0.113, h, W, H),
+      fixedItem('s-l', 'left', 0.213, y, 0.113, h, W, H),          // equal widths, equal 0.138 steps
+      fixedItem('s-scroll', 'scroll', 0.351, y, 0.113, h, W, H),
+      fixedItem('s-r', 'right', 0.489, y, 0.113, h, W, H)
+    ];
+  }
+  function starterPortrait(W, H) {
+    const d = Math.round(0.59 * W);
+    return [
+      { id:'s-wheel', label:'', action:'wheel', key:'', pos:'fixed', fx:0.365, fy:0.44, w:d, h:d, rot:0, inner:0.45, slots:[] },
+      fixedItem('s-r', 'right', 0.22, 0.647, 0.26, 0.088, W, H),
+      fixedItem('s-m', 'middle', 0.52, 0.647, 0.26, 0.088, W, H),
+      fixedItem('s-l', 'left', 0.82, 0.392, 0.24, 0.146, W, H),
+      fixedItem('s-scroll', 'scroll', 0.82, 0.581, 0.24, 0.193, W, H)
+    ];
+  }
+  const STARTERS = [{
+    id:'starter-mouse', name:'Starter mouse',
+    make() {
+      const big = Math.max(innerWidth, innerHeight), small = Math.min(innerWidth, innerHeight);
+      const p = makePreset(this.name); p.id = this.id;
+      p.layouts.landscape = starterLandscape(big, small);
+      p.layouts.portrait = starterPortrait(small, big);
+      return p;
+    }
+  }];
+  function seedStarters(s) {                         // add each starter once; never re-adds one you deleted
+    s.seeded = s.seeded || [];
+    for (const st of STARTERS) {
+      if (s.seeded.includes(st.id)) continue;
+      s.seeded.push(st.id);
+      if (!s.presets.some(p => p.id === st.id)) s.presets.push(st.make());
+    }
+  }
+  function normalize(s) {
+    for (const p of s.presets) {
+      p.layouts = p.layouts || {};
+      for (const o of ['portrait', 'landscape']) if (!Array.isArray(p.layouts[o])) p.layouts[o] = clone(DEFAULT_LAYOUT);
+      p.settings = Object.assign({}, DEFAULT_SETTINGS, p.settings || {});
+    }
+    seedStarters(s);
+    if (!s.presets.find(p => p.id === s.current)) s.current = s.presets[0].id;
+    return s;
+  }
+  function loadLocalState() {
+    const v2 = load(STATE_KEY, null);
+    if (v2 && Array.isArray(v2.presets) && v2.presets.length) return v2;
+    const p = makePreset('Default');                      // migrate the older single layout
+    const l1 = load('touchcursor-layout-v1', null);
+    if (l1) { p.layouts.portrait = clone(l1); p.layouts.landscape = clone(l1); }
+    Object.assign(p.settings, load('touchcursor-settings-v1', {}));
+    return { presets:[p], current:p.id };
+  }
+  const hadState = !!(load(STATE_KEY, null) || load('touchcursor-layout-v1', null));
+  let state = normalize(loadLocalState());
+  if (!hadState) state.current = 'starter-mouse';       // a fresh install opens on the starter layout
+  let flipOn = !!load(FLIP_KEY, false);
+  const preset = () => state.presets.find(p => p.id === state.current) || state.presets[0];
+  const orient = () => innerWidth > innerHeight ? 'landscape' : 'portrait';
+  let curOrient = orient(), layout = [], settings = {};
+  function loadCurrent() { curOrient = orient(); layout = preset().layouts[curOrient]; settings = preset().settings; }
+  const setLayout = arr => { layout = arr; preset().layouts[curOrient] = arr; };
+  loadCurrent();
+
+  /* saved on this device and on the PC (so IP / port changes don't lose presets) */
+  const token = new URLSearchParams(location.search).get('t') || '';
+  let pushTimer = 0;
+  const stateUrl = '/api/state?t=' + encodeURIComponent(token);
+  function persist() {
+    save(STATE_KEY, state);
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(pushServer, 600);
+  }
+  async function pushServer() {
+    if (!token) return;
+    try { await fetch(stateUrl, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(state) }); } catch (e) {}
+  }
+  async function pullServer() {
+    if (!token) return;
+    try {
+      const r = await fetch(stateUrl);
+      if (r.status === 404) { pushServer(); return; }
+      if (!r.ok) return;
+      const s = await r.json();
+      if (!s || !Array.isArray(s.presets) || !s.presets.length) return;
+      state = normalize(s); save(STATE_KEY, state); pushServer();
+      dropAllPointers(); selected = null; loadCurrent(); rebuild(); syncAll();
+    } catch (e) {}
+  }
+
+  /* ---------- connection ---------- */
+  let connected = false;
+  function updateStatus(text) {
+    $('#dot').classList.toggle('ok', connected);
+    $('#statusText').textContent = text || (connected ? `Connected · ${preset().name}` : 'Connecting…');
+  }
+  let ws = null;
+  function connect() {
+    if (!token) { updateStatus('No pairing code — open the full link shown on the PC'); return; }
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    ws = new WebSocket(`${proto}://${location.host}/ws?t=${encodeURIComponent(token)}`);
+    ws.onopen = () => { connected = true; updateStatus(); };
+    ws.onclose = () => { connected = false; updateStatus(); dropAllPointers(); setTimeout(connect, 1000); };
+    ws.onerror = () => { try { ws.close(); } catch (e) {} };
+  }
+  const send = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+
+  /* ---------- runtime state ---------- */
+  let anchor = null, landed = null;  // cursor finger now / where it first landed (world coords)
+  let cursorId = null;
+  const pointers = new Map();
+  const els = new Map();
+  let pdx = 0, pdy = 0, resX = 0, resY = 0, raf = 0;
+  let mom = null, rafM = 0;          // cursor momentum
+  let smom = null, rafS = 0;         // scroll momentum
+  let editing = false, selected = null, dragging = null;
+  let view = { s:1, ox:0, oy:0 };    // identity while playing; a scaled mock screen while editing
+
+  const PRESS = b => b.action === 'left' || b.action === 'right' || b.action === 'middle' || b.action === 'key';
+  const pos = b => (b.action === 'pad' || b.action === 'wheel') ? 'fixed' : (b.pos || 'follow');
+  const kind = b => ({ scroll:'scroll', key:'key', keyboard:'key', pad:'pad', wheel:'wheel' }[b.action] || 'mouse');
+  const defaultLabel = b => b.label || ({ left:'L', right:'R', middle:'M', scroll:'⇕', keyboard:'⌨', pad:'Mouse area', wheel:'Wheel' }[b.action] || b.key || '?');
+  const ACTION_NAMES = { left:'Left click', right:'Right click', middle:'Middle click', scroll:'Scroll zone', key:'Key', keyboard:'Keyboard', pad:'Mouse area', wheel:'Wheel' };
+
+  /* screen point -> world point (undoes the 180° flip and, while editing, the mock-screen scaling) */
+  let kbH = 0;                       // height of the phone keyboard while it is open
+  function wpt(e) {
+    let x = e.clientX, y = e.clientY + (editing ? 0 : kbH);   // the canvas is pushed up by kbH while typing
+    if (flipOn) { x = innerWidth - x; y = innerHeight - y; }
+    return { x:(x - view.ox) / view.s, y:(y - view.oy) / view.s };
+  }
+  function applyShift() {
+    shiftEl.style.transform = (editing || !kbH) ? '' : `translateY(${flipOn ? kbH : -kbH}px)`;
+  }
+  function updateKb() {
+    if (!window.visualViewport) return;
+    let h = Math.round(innerHeight - visualViewport.height - visualViewport.offsetTop);
+    if (h < 120) h = 0;                                       // ignore browser-bar jitter
+    h = Math.min(h, Math.round(innerHeight * 0.7));
+    if (h !== kbH) { kbH = h; applyShift(); }
+  }
+  function freeRect() {              // screen area not covered by the menu
+    const W = innerWidth, H = innerHeight;
+    return W > H ? { x:W * 0.34, y:0, w:W * 0.66, h:H } : { x:0, y:0, w:W, h:H * 0.66 };
+  }
+  function computeView() {
+    if (!editing) { view = { s:1, ox:0, oy:0 }; return; }
+    const f = freeRect(), W = innerWidth, H = innerHeight;
+    const s = Math.min(f.w / W, f.h / H) * 0.94;
+    view = { s, ox:f.x + (f.w - W * s) / 2, oy:f.y + (f.h - H * s) / 2 };
+  }
+
+  function rectOf(b) {
+    const W = innerWidth, H = innerHeight;
+    let cx, cy;
+    if (pos(b) === 'fixed') {
+      cx = (b.fx == null ? 0.5 : b.fx) * W;
+      cy = (b.fy == null ? 0.5 : b.fy) * H;
+    } else {
+      const a = (pos(b) === 'landed' && !editing ? landed : anchor) || { x:W / 2, y:H / 2 };
+      cx = a.x + b.dx; cy = a.y + b.dy;
+    }
+    if (!editing) {
+      cx = clamp(cx, Math.min(b.w / 2, W / 2), Math.max(W - b.w / 2, W / 2));
+      cy = clamp(cy, Math.min(b.h / 2, H / 2), Math.max(H - b.h / 2, H / 2));
+    }
+    return { cx, cy };
+  }
+  function isVisible(b) {
+    return editing || pos(b) === 'fixed' || !!(anchor && (cursorId !== null || settings.stay));
+  }
+  function inItem(b, p) {
+    const r = rectOf(b);
+    return Math.abs(p.x - r.cx) <= b.w / 2 && Math.abs(p.y - r.cy) <= b.h / 2;
+  }
+  function hit(x, y, includePads) {
+    const p = { x, y };
+    for (let i = layout.length - 1; i >= 0; i--) {
+      const b = layout[i];
+      if (!isVisible(b)) continue;
+      if (b.action === 'pad' || b.action === 'wheel') { if (slotAt(b, x, y) >= 0) return b; }
+      else if (inItem(b, p)) return b;
+    }
+    if (includePads) for (let i = layout.length - 1; i >= 0; i--) {   // editor: select a mouse area by its whole shape
+      const b = layout[i];
+      if ((b.action === 'pad' || b.action === 'wheel') && inBounds(b, p)) return b;
+    }
+    return null;
+  }
+
+  /* ---------- rendering ---------- */
+  function rebuild() {
+    items.innerHTML = ''; els.clear();
+    const ordered = layout.slice().sort((a, b) => (a.action === 'pad' ? 0 : 1) - (b.action === 'pad' ? 0 : 1));
+    for (const b of ordered) {
+      const el = document.createElement('div');
+      el.className = 'btn';
+      items.appendChild(el); els.set(b.id, el);
+    }
+    place();
+  }
+  function place() {
+    for (const b of layout) {
+      const el = els.get(b.id); if (!el) continue;
+      const vis = isVisible(b);
+      el.style.display = vis ? '' : 'none';
+      if (!vis) continue;
+      const r = rectOf(b), k = kind(b);
+      for (const c of ['mouse', 'scroll', 'key', 'pad', 'wheel']) el.classList.toggle(c, k === c);
+      el.classList.toggle('sel', editing && selected === b.id);
+      el.classList.toggle('idle', !editing && pos(b) !== 'fixed' && cursorId === null);
+      el.style.width = b.w + 'px'; el.style.height = b.h + 'px';
+      el.style.left = r.cx + 'px'; el.style.top = r.cy + 'px';
+      if (b.action === 'wheel') updateWheel(b, el);
+      else if (b.action === 'pad') updatePad(b, el);
+      else el.textContent = defaultLabel(b);
+    }
+  }
+  function refresh() {
+    applyShift();
+    computeView();
+    layer.style.width = innerWidth + 'px'; layer.style.height = innerHeight + 'px';
+    layer.style.transform = `translate(${view.ox}px,${view.oy}px) scale(${view.s})`;
+    layer.classList.toggle('mock', editing);
+    anchorEl.style.display = editing ? 'block' : 'none';
+    if (editing && anchor) { anchorEl.style.left = anchor.x + 'px'; anchorEl.style.top = anchor.y + 'px'; }
+    hint.style.display = (!anchor && !editing) ? '' : 'none';
+    place();
+  }
+
+  /* ---------- sending ---------- */
+  const buzz = () => { try { navigator.vibrate && navigator.vibrate(8); } catch (e) {} };
+  const sendBtn = (b, d) => b.action === 'key' ? send({ t:'k', k:b.key || '', d }) : send({ t:'b', b:b.action, d });
+
+  function schedule() { if (!raf) raf = requestAnimationFrame(flush); }
+  function flush() {
+    raf = 0;
+    if (!pdx && !pdy) return;
+    const mag = Math.hypot(pdx, pdy);
+    const gain = settings.sens * (settings.accel ? 1 + Math.min(mag / 12, 1.5) * 0.8 : 1);
+    resX += pdx * gain; resY += pdy * gain; pdx = pdy = 0;
+    const ix = Math.trunc(resX), iy = Math.trunc(resY);
+    resX -= ix; resY -= iy;
+    if (ix || iy) send({ t:'m', x:ix, y:iy });
+  }
+
+  /* ---------- momentum (cursor and scroll wheel) ---------- */
+  function startMomentum(vx, vy) { mom = { vx, vy, t:performance.now() }; rafM = requestAnimationFrame(momTick); }
+  function stopMomentum() { mom = null; if (rafM) cancelAnimationFrame(rafM); rafM = 0; }
+  function momTick(now) {
+    rafM = 0;
+    if (!mom) return;
+    const dt = clamp(now - mom.t, 0, 50); mom.t = now;
+    const k = settings.friction / 1000, d = Math.exp(-k * dt), f = (1 - d) / k;
+    pdx += mom.vx * f; pdy += mom.vy * f;
+    mom.vx *= d; mom.vy *= d;
+    flush();
+    if (Math.hypot(mom.vx, mom.vy) < 0.03) { stopMomentum(); return; }
+    rafM = requestAnimationFrame(momTick);
+  }
+  function startScrollMomentum(v, acc) { smom = { v, acc, t:performance.now() }; rafS = requestAnimationFrame(sTick); }
+  function stopScrollMomentum() { smom = null; if (rafS) cancelAnimationFrame(rafS); rafS = 0; }
+  function sTick(now) {
+    rafS = 0;
+    if (!smom) return;
+    const dt = clamp(now - smom.t, 0, 50); smom.t = now;
+    const k = settings.sfriction / 1000, d = Math.exp(-k * dt), f = (1 - d) / k;
+    smom.acc += smom.v * f; smom.v *= d;
+    let n = Math.trunc(smom.acc / settings.step);
+    if (n) { smom.acc -= n * settings.step; if (settings.invert) n = -n; send({ t:'w', n }); }
+    if (Math.abs(smom.v) < 0.02) { stopScrollMomentum(); return; }
+    rafS = requestAnimationFrame(sTick);
+  }
+
+  /* ---------- phone keyboard + voice typing ---------- */
+  const SENT = '\u200b';             // sentinel so Backspace on an "empty" field still registers
+  let kbPrev = SENT, composing = false;
+  function toggleKeyboard() {
+    if (document.activeElement === kb) kb.blur();
+    else { kb.value = SENT; kbPrev = SENT; kb.focus({ preventScroll:true }); }
+  }
+  function kbProcess() {
+    const cur = kb.value;
+    let cp = 0; const m = Math.min(cur.length, kbPrev.length);
+    while (cp < m && cur[cp] === kbPrev[cp]) cp++;
+    const removed = Array.from(kbPrev.slice(cp)).length;
+    const added = cur.slice(cp).replace(/\u200b/g, '');
+    if (removed) send({ t:'key', k:'backspace', n:removed });
+    if (added) send({ t:'text', s:added });
+    kbPrev = cur;
+    if (!composing && (cur.length > 200 || !cur.startsWith(SENT))) { kb.value = SENT; kbPrev = SENT; }
+  }
+  kb.addEventListener('compositionstart', () => { composing = true; });
+  kb.addEventListener('compositionend', () => { composing = false; kbProcess(); });
+  kb.addEventListener('input', kbProcess);
+  kb.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); send({ t:'key', k:'enter', n:1 }); } });
+  kb.addEventListener('focus', () => $('#kbbtn').classList.add('live'));
+  kb.addEventListener('blur', () => $('#kbbtn').classList.remove('live'));
+  $('#kbbtn').addEventListener('click', toggleKeyboard);
+
+  /* ---------- edge buttons: a ring around a circular mouse area (wheel) or a frame around a rectangular one ---------- */
+  const wst = {};                    // runtime highlight state per item (never saved)
+  const wstate = id => wst[id] || (wst[id] = { on:new Set() });
+  let wsel = 0;                      // slot selected in the editor
+  const SLOT_SHORT = { left:'L', right:'R', middle:'M' };
+  const slotsOf = b => b.slots || [];
+  const HAS_SLOTS = b => b.action === 'wheel' || b.action === 'pad';
+  const slotLabel = s => s.label || (s.a === 'key' ? s.k : (SLOT_SHORT[s.a] || ''));
+  const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+  function wheelGeom(b) {
+    const r = rectOf(b), P = b.w / 2 - 3, n = slotsOf(b).length;
+    return { cx:r.cx, cy:r.cy, P, R:n ? P * (b.inner || 0.45) : 0, n, rot:b.rot || 0 };
+  }
+  function wheelSlotAt(g, x, y) {
+    const th = Math.atan2(y - g.cy, x - g.cx) * 180 / Math.PI + 90 - g.rot;
+    const rel = ((th % 360) + 360) % 360;
+    return Math.floor(rel / (360 / g.n) + 0.5) % g.n;
+  }
+  const padBand = b => clamp(b.edge || 56, 16, Math.max(16, Math.min(b.w, b.h) / 2 - 12));
+  function padSlotAt(b, x, y) {      // slots run clockwise round the frame, starting at the top-left
+    const n = slotsOf(b).length; if (!n) return -1;
+    const r = rectOf(b), W = b.w, H = b.h, t = padBand(b);
+    const lx = x - (r.cx - W / 2), ly = y - (r.cy - H / 2);
+    if (lx < 0 || ly < 0 || lx > W || ly > H) return -1;
+    let s;
+    if (ly < t) s = lx;
+    else if (ly > H - t) s = W + H + (W - lx);
+    else if (lx > W - t) s = W + ly;
+    else if (lx < t) s = 2 * W + H + (H - ly);
+    else return -1;
+    return clamp(Math.floor(s / (2 * W + 2 * H) * n), 0, n - 1);
+  }
+  function slotAt(b, x, y) {         // which edge button is under this point, or -1
+    if (!slotsOf(b).length) return -1;
+    if (b.action === 'pad') return padSlotAt(b, x, y);
+    const g = wheelGeom(b), d = Math.hypot(x - g.cx, y - g.cy);
+    if (d < g.R || d > b.w / 2) return -1;
+    return wheelSlotAt(g, x, y);
+  }
+  function inBounds(b, p) {          // whole shape (used to select it in the editor)
+    const r = rectOf(b);
+    if (b.action === 'wheel') return Math.hypot(p.x - r.cx, p.y - r.cy) <= b.w / 2;
+    return Math.abs(p.x - r.cx) <= b.w / 2 && Math.abs(p.y - r.cy) <= b.h / 2;
+  }
+  function inMouseZone(b, p) {       // where a cursor finger is allowed to start
+    return inBounds(b, p) && slotAt(b, p.x, p.y) < 0;
+  }
+
+  function paintSlots(b, el) {
+    const st = wstate(b.id);
+    (el._ws || []).forEach((g, i) => {
+      g.classList.toggle('on', st.on.has(i));
+      g.classList.toggle('sel', editing && selected === b.id && wsel === i);
+    });
+  }
+  function renderWheel(b, el) {
+    const w = b.w, C = w / 2, P = C - 3, n = slotsOf(b).length;
+    let html = `<svg viewBox="0 0 ${w} ${w}" width="${w}" height="${w}"><circle class="wpad" cx="${C}" cy="${C}" r="${P}"/>`;
+    if (n) {
+      const R = P * (b.inner || 0.45), RB = (P + R) / 2, BR = (P - R) / 2;
+      const h = Math.min(Math.PI / n, 3.1), big = 2 * h > Math.PI ? 1 : 0;
+      const q = (r, t) => (C + r * Math.cos(t)).toFixed(1) + ' ' + (C + r * Math.sin(t)).toFixed(1);
+      html += `<circle class="wcore" cx="${C}" cy="${C}" r="${R}"/>`;
+      for (let i = 0; i < n; i++) {
+        const a = ((b.rot || 0) + i * 360 / n - 90) * Math.PI / 180, Po = P - 1, Ri = R + 1;
+        const d = `M${q(Po, a - h)}A${Po} ${Po} 0 ${big} 1 ${q(Po, a + h)}L${q(Ri, a + h)}A${Ri} ${Ri} 0 ${big} 0 ${q(Ri, a - h)}Z`;
+        const lab = slotLabel(slotsOf(b)[i]);
+        const fs = Math.max(8, Math.min(BR * 0.8, 2 * h * RB * 0.9 / Math.max(3, lab.length * 0.62)));
+        html += `<g class="ws"><path d="${d}"/><text x="${(C + RB * Math.cos(a)).toFixed(1)}" y="${(C + RB * Math.sin(a)).toFixed(1)}" font-size="${fs.toFixed(1)}">${esc(lab)}</text></g>`;
+      }
+    } else html += `<text class="wmouse" x="${C}" y="${C}">Mouse area</text>`;
+    el.innerHTML = html + '</svg>';
+    el._ws = Array.from(el.querySelectorAll('.ws'));
+  }
+  function updateWheel(b, el) {
+    const sig = [b.w, slotsOf(b).length, b.inner, b.rot, slotsOf(b).map(slotLabel).join('|')].join(',');
+    if (el._sig !== sig) { el._sig = sig; renderWheel(b, el); }
+    paintSlots(b, el);
+  }
+  function padPieces(b, i, n) {      // the rectangles that make up slot i of the frame
+    const W = b.w, H = b.h, t = padBand(b), L = 2 * W + 2 * H, a = i * L / n, e = (i + 1) * L / n, out = [];
+    const strips = [[0, W, 'T'], [W + t, W + H - t, 'R'], [W + H, 2 * W + H, 'B'], [2 * W + H + t, 2 * W + 2 * H - t, 'L']];
+    for (const [s0, s1, side] of strips) {
+      const lo = Math.max(a, s0), hi = Math.min(e, s1);
+      if (hi - lo < 0.5) continue;
+      if (side === 'T') out.push([lo, 0, hi - lo, t]);
+      else if (side === 'R') out.push([W - t, lo - W, t, hi - lo]);
+      else if (side === 'B') out.push([2 * W + H - hi, H - t, hi - lo, t]);
+      else out.push([0, H - (hi - (2 * W + H)), t, hi - lo]);
+    }
+    return out;
+  }
+  function renderPad(b, el) {
+    const W = b.w, H = b.h, t = padBand(b), n = slotsOf(b).length;
+    let html = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><rect class="wcore" x="${t}" y="${t}" width="${W - 2 * t}" height="${H - 2 * t}" rx="8"/>`;
+    for (let i = 0; i < n; i++) {
+      let rects = '', best = null, area = -1;
+      for (const [x, y, w, h] of padPieces(b, i, n)) {
+        rects += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"/>`;
+        if (w * h > area) { area = w * h; best = [x + w / 2, y + h / 2, Math.max(w, h)]; }
+      }
+      const lab = slotLabel(slotsOf(b)[i]);
+      const fs = best ? Math.max(8, Math.min(t * 0.6, best[2] * 0.85 / Math.max(3, lab.length * 0.62))) : 10;
+      html += `<g class="ws">${rects}${best ? `<text x="${best[0].toFixed(1)}" y="${best[1].toFixed(1)}" font-size="${fs.toFixed(1)}">${esc(lab)}</text>` : ''}</g>`;
+    }
+    html += `<text class="wmouse" x="${W / 2}" y="${H / 2}">${esc(defaultLabel(b))}</text></svg>`;
+    el.innerHTML = html;
+    el._ws = Array.from(el.querySelectorAll('.ws'));
+  }
+  function updatePad(b, el) {
+    const n = slotsOf(b).length;
+    const sig = n ? ['s', b.w, b.h, b.edge, slotsOf(b).map(slotLabel).join('|'), defaultLabel(b)].join(',') : 'plain:' + defaultLabel(b);
+    if (el._sig !== sig) {
+      el._sig = sig;
+      if (n) renderPad(b, el); else { el.textContent = defaultLabel(b); el._ws = []; }
+    }
+    paintSlots(b, el);
+  }
+
+  /* ---------- play mode ---------- */
+  function actSend(a, k, d) {
+    if (a === 'key') { if (k) send({ t:'k', k, d }); }
+    else if (a === 'left' || a === 'right' || a === 'middle') send({ t:'b', b:a, d });
+  }
+
+  /* every press target under a point: press buttons, plus the edge buttons of wheels and mouse areas */
+  function hitAll(x, y) {
+    const out = [], p = { x, y };
+    for (const b of layout) {
+      if (!isVisible(b)) continue;
+      if (PRESS(b)) {
+        if (inItem(b, p)) out.push({ id:b.id, b, slot:null, a:b.action, k:b.key, sticky:!!b.sticky });
+      } else if (HAS_SLOTS(b)) {
+        const i = slotAt(b, x, y), s = i >= 0 ? slotsOf(b)[i] : null;
+        if (s && s.a && s.a !== 'none') out.push({ id:b.id + '#' + i, b, slot:i, a:s.a, k:s.k, sticky:false });
+      }
+    }
+    return out;
+  }
+  function mark(t, on) {
+    if (t.slot === null) { const el = els.get(t.id); if (el) el.classList.toggle('on', on); }
+    else { const st = wstate(t.b.id); if (on) st.on.add(t.slot); else st.on.delete(t.slot); place(); }
+  }
+
+  /* a finger that started on a button holds every button under it, and only while it is over them */
+  function syncHeld(p, q) {
+    const under = hitAll(q.x, q.y), ids = new Set(under.map(t => t.id));
+    for (const [id, t] of Array.from(p.held)) {
+      if (!ids.has(id) && !t.sticky) { p.held.delete(id); actSend(t.a, t.k, 0); mark(t, false); }
+    }
+    let pressed = false;
+    for (const t of under) {
+      if (p.held.has(t.id)) continue;
+      p.held.set(t.id, t); actSend(t.a, t.k, 1); mark(t, true); pressed = true;
+    }
+    if (pressed) buzz();
+  }
+  function startButton(e, b, q) {
+    const now = performance.now();
+    if (b.action === 'scroll') {
+      pointers.set(e.pointerId, { type:'scroll', btn:b, x:q.x, y:q.y, acc:0, v:0, lt:now });
+      els.get(b.id).classList.add('on'); stopScrollMomentum();
+    } else if (b.action === 'keyboard') {
+      pointers.set(e.pointerId, { type:'kbd', btn:b, x:q.x, y:q.y });
+      els.get(b.id).classList.add('on');
+    } else {
+      const p = { type:'buttons', held:new Map(), x:q.x, y:q.y };
+      pointers.set(e.pointerId, p);
+      syncHeld(p, q);
+    }
+  }
+  function dropAllPointers() {
+    send({ t:'release' });
+    pointers.clear(); cursorId = null; pdx = pdy = 0; stopMomentum(); stopScrollMomentum();
+    for (const k in wst) delete wst[k];
+    els.forEach(el => el.classList.remove('on'));
+    refresh();
+  }
+
+  stage.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    try { stage.setPointerCapture(e.pointerId); } catch (err) {}
+    const q = wpt(e);
+    if (editing) return editDown(e, q);
+    const b = hit(q.x, q.y, false);
+    if (b) { startButton(e, b, q); return; }
+    // a finger on empty space never moves the cursor if one is already moving, or if mouse areas exist and it is outside them;
+    // it can still slide onto buttons and press them
+    const areas = layout.filter(i => i.action === 'pad' || i.action === 'wheel');
+    if (cursorId !== null || (areas.length && !areas.some(r => inMouseZone(r, q)))) {
+      pointers.set(e.pointerId, { type:'buttons', held:new Map(), x:q.x, y:q.y });
+      return;
+    }
+    const wasCoasting = !!mom; stopMomentum();   // touching stops a gliding "ball"
+    const now = performance.now();
+    cursorId = e.pointerId;
+    anchor = { x:q.x, y:q.y };
+    landed = { x:q.x, y:q.y };
+    pointers.set(e.pointerId, { type:'cursor', x:q.x, y:q.y, t0:now, lt:now, dist:0, vx:0, vy:0, noTap:wasCoasting });
+    refresh();
+  });
+
+  stage.addEventListener('pointermove', e => {
+    if (editing) return editMove(e);
+    const p = pointers.get(e.pointerId); if (!p) return;
+    const q = wpt(e), t = performance.now(), dt = Math.max(t - p.lt, 1);
+    if (p.type === 'cursor') {
+      const dx = q.x - p.x, dy = q.y - p.y;
+      p.lt = t;
+      p.vx = p.vx * 0.6 + (dx / dt) * 0.4;       // smoothed finger speed, px per ms
+      p.vy = p.vy * 0.6 + (dy / dt) * 0.4;
+      p.x = q.x; p.y = q.y; p.dist += Math.abs(dx) + Math.abs(dy);
+      pdx += dx; pdy += dy;
+      anchor.x = q.x; anchor.y = q.y;
+      place();
+      schedule();
+    } else if (p.type === 'buttons') {
+      syncHeld(p, q);
+    } else if (p.type === 'scroll') {
+      const up = p.y - q.y;                      // finger up = positive
+      p.lt = t; p.v = p.v * 0.6 + (up / dt) * 0.4;
+      p.acc += up; p.y = q.y;
+      let n = Math.trunc(p.acc / settings.step);
+      if (n) {
+        p.acc -= n * settings.step;
+        if (settings.invert) n = -n;
+        send({ t:'w', n });
+      }
+    }
+  });
+
+  function endPointer(e) {
+    if (editing) return editUp(e);
+    const p = pointers.get(e.pointerId); if (!p) return;
+    pointers.delete(e.pointerId);
+    const up = e.type === 'pointerup', now = performance.now();
+    if (p.type === 'cursor') {
+      cursorId = null; flush();
+      if (settings.tap && up && !p.noTap && now - p.t0 < 220 && p.dist < 10) {
+        send({ t:'b', b:'left', d:1 }); send({ t:'b', b:'left', d:0 });
+      } else if (settings.ball && up && now - p.lt < 70 && Math.hypot(p.vx, p.vy) > 0.15) {
+        startMomentum(p.vx, p.vy);
+      }
+      refresh();
+    } else if (p.type === 'buttons') {
+      for (const t of p.held.values()) { actSend(t.a, t.k, 0); mark(t, false); }
+      p.held.clear();
+    } else {
+      const el = els.get(p.btn.id); if (el) el.classList.remove('on');
+      if (p.type === 'kbd' && up && inItem(p.btn, wpt(e))) toggleKeyboard();
+      else if (p.type === 'scroll' && settings.sball && up && now - p.lt < 70 && Math.abs(p.v) > 0.1) startScrollMomentum(p.v, p.acc);
+    }
+  }
+  stage.addEventListener('pointerup', endPointer);
+  stage.addEventListener('pointercancel', endPointer);
+
+  /* ---------- edit mode (works on a scaled mock of the whole screen) ---------- */
+  function setEditing(on) {
+    if (on) {
+      send({ t:'release' }); dropAllPointers();
+      anchor = { x:innerWidth / 2, y:innerHeight / 2 }; landed = anchor;
+    } else {
+      anchor = null; landed = null; selected = null; dragging = null; persist();
+    }
+    editing = on;
+    $('#panel').hidden = !on;
+    syncSel(); refresh();
+  }
+  function editDown(e, q) {
+    const b = hit(q.x, q.y, true);
+    if (b) {
+      selected = b.id;
+      if (HAS_SLOTS(b)) { const si = slotAt(b, q.x, q.y); if (si >= 0) wsel = si; }   // tapping an edge button selects it
+      const r = rectOf(b);
+      dragging = { pid:e.pointerId, kind:'item', gx:r.cx - q.x, gy:r.cy - q.y, b };
+    } else {
+      selected = null;
+      dragging = { pid:e.pointerId, kind:'anchor', gx:anchor.x - q.x, gy:anchor.y - q.y };
+    }
+    syncSel(); place();
+  }
+  function editMove(e) {
+    if (!dragging || dragging.pid !== e.pointerId) return;
+    const q = wpt(e), px = q.x + dragging.gx, py = q.y + dragging.gy;
+    if (dragging.kind === 'anchor') {
+      anchor = { x:clamp(px, 0, innerWidth), y:clamp(py, 0, innerHeight) }; landed = anchor; refresh(); return;
+    }
+    const b = dragging.b;
+    if (pos(b) === 'fixed') { b.fx = clamp(px / innerWidth, 0, 1); b.fy = clamp(py / innerHeight, 0, 1); }
+    else { b.dx = Math.round(px - anchor.x); b.dy = Math.round(py - anchor.y); }
+    place();
+  }
+  function editUp(e) {
+    if (dragging && dragging.pid === e.pointerId) { dragging = null; persist(); }
+  }
+
+  const selBtn = () => layout.find(b => b.id === selected);
+  const pickText = b => `${defaultLabel(b)} · ${ACTION_NAMES[b.action] || b.action}`;
+  function syncSel() {
+    const b = selBtn();
+    $('#selbox').hidden = !b; $('#selhint').hidden = !!b;
+    $('#pickName').textContent = b ? pickText(b) : 'Nothing selected';
+    if (!b) return;
+    $('#lbl').value = b.label; $('#act').value = b.action; $('#key').value = b.key || '';
+    $('#keyrow').hidden = b.action !== 'key';
+    $('#posField').hidden = b.action === 'pad' || b.action === 'wheel';
+    $('#pos').value = pos(b);
+    $('#stickyField').hidden = !PRESS(b); $('#sticky').checked = !!b.sticky;
+    const isW = b.action === 'wheel';
+    for (const id of ['lblField', 'actField', 'hField']) $('#' + id).hidden = isW;
+    $('#wbox').hidden = !HAS_SLOTS(b); $('#wlab').textContent = isW ? 'Diameter' : 'Width';
+    $('#w').max = Math.round(isW ? Math.min(innerWidth, innerHeight) : innerWidth); $('#h').max = Math.round(innerHeight);
+    if (HAS_SLOTS(b)) syncWheelUI(b);
+    $('#w').value = b.w; $('#wO').textContent = b.w;
+    $('#h').value = b.h; $('#hO').textContent = b.h;
+  }
+  const edit = fn => {
+    const b = selBtn(); if (!b) return;
+    fn(b); persist(); place();
+    $('#pickName').textContent = pickText(b);
+  };
+  $('#lbl').addEventListener('input', e => edit(b => b.label = e.target.value));
+  $('#act').addEventListener('change', e => {
+    edit(b => {
+      const r = rectOf(b), na = e.target.value;
+      b.action = na;
+      if (na === 'pad') {
+        b.pos = 'fixed'; b.fx = clamp(r.cx / innerWidth, 0, 1); b.fy = clamp(r.cy / innerHeight, 0, 1);
+        if (b.w < 150) b.w = Math.round(innerWidth * 0.45);
+        if (b.h < 120) b.h = Math.round(innerHeight * 0.4);
+      }
+    });
+    rebuild(); syncSel();
+  });
+  function newWheel() {
+    const n = 8, d = Math.round(Math.min(innerWidth, innerHeight) * 0.6);
+    return { id:'w' + Date.now(), label:'', action:'wheel', key:'', pos:'fixed', fx:0.5, fy:0.5, w:d, h:d,
+             rot:0, inner:0.45, slots:Array.from({ length:n }, (_, i) => ({ label:'', a:'key', k:String(i + 1) })) };
+  }
+  $('#addwheel').addEventListener('click', () => {
+    const b = newWheel(); layout.push(b); selected = b.id; wsel = 0; persist(); rebuild(); syncSel();
+  });
+  const curSlot = b => slotsOf(b)[clamp(wsel, 0, Math.max(0, slotsOf(b).length - 1))];
+  function syncWheelUI(b) {
+    const n = slotsOf(b).length, isW = b.action === 'wheel';
+    wsel = clamp(wsel, 0, Math.max(0, n - 1));
+    $('#wcnt').textContent = n === 0 ? '0 buttons: all mouse area' : `${n} button${n > 1 ? 's' : ''}`;
+    $('#wrotF').hidden = !isW || !n; $('#winnerF').hidden = !isW || !n; $('#wedgeF').hidden = isW || !n;
+    $('#wrot').value = b.rot || 0; $('#wrotO').textContent = (b.rot || 0) + '°';
+    const inner = Math.round((b.inner || 0.45) * 100);
+    $('#winner').value = inner; $('#winnerO').textContent = inner + '%';
+    const edge = padBand(b); $('#wedge').value = edge; $('#wedgeO').textContent = edge;
+    $('#wslotBox').hidden = !n;
+    if (n) {
+      const s = curSlot(b);
+      $('#wsname').textContent = `Button ${wsel + 1} of ${n}`;
+      $('#wslab').value = s.label || ''; $('#wsa').value = s.a || 'none'; $('#wsk').value = s.k || '';
+      $('#wskRow').hidden = s.a !== 'key';
+    }
+    $('#wnote').textContent = isW
+      ? 'Edge buttons behave like normal buttons: tap, hold, slide off to release, slide in from another button to press. The center is the mouse area. With 0 buttons the whole circle is a mouse area.'
+      : 'The frame around the edge holds the buttons (clockwise from the top-left corner); the inside is the mouse area. With 0 buttons the whole rectangle is a mouse area.';
+  }
+  const editW = (fn, resync) => {
+    const b = selBtn(); if (!b || !HAS_SLOTS(b)) return;
+    fn(b); persist(); place();
+    if (resync) syncWheelUI(b);
+  };
+  const setSlots = (b, n) => {
+    b.slots = b.slots || [];
+    n = clamp(n, 0, b.action === 'pad' ? 24 : 16);
+    while (b.slots.length < n) b.slots.push({ label:'', a:'none', k:'' });
+    b.slots.length = n;
+  };
+  $('#wless').addEventListener('click', () => editW(b => setSlots(b, slotsOf(b).length - 1), true));
+  $('#wmore').addEventListener('click', () => editW(b => setSlots(b, slotsOf(b).length + 1), true));
+  $('#wrot').addEventListener('input', e => editW(b => { b.rot = +e.target.value; $('#wrotO').textContent = b.rot + '°'; }));
+  $('#winner').addEventListener('input', e => editW(b => { b.inner = e.target.value / 100; $('#winnerO').textContent = e.target.value + '%'; }));
+  $('#wedge').addEventListener('input', e => editW(b => { b.edge = +e.target.value; $('#wedgeO').textContent = b.edge; }));
+  $('#wsprev').addEventListener('click', () => editW(b => { const n = slotsOf(b).length; wsel = (wsel - 1 + n) % n; }, true));
+  $('#wsnext').addEventListener('click', () => editW(b => { const n = slotsOf(b).length; wsel = (wsel + 1) % n; }, true));
+  $('#wslab').addEventListener('input', e => editW(b => { curSlot(b).label = e.target.value; }));
+  $('#wsa').addEventListener('change', e => editW(b => { curSlot(b).a = e.target.value; }, true));
+  $('#wsk').addEventListener('input', e => editW(b => { curSlot(b).k = e.target.value.trim(); }));
+  $('#sticky').addEventListener('change', e => edit(b => b.sticky = e.target.checked));
+  $('#key').addEventListener('input', e => edit(b => b.key = e.target.value.trim()));
+  $('#w').addEventListener('input', e => edit(b => { b.w = +e.target.value; if (b.action === 'wheel') b.h = b.w; $('#wO').textContent = b.w; }));
+  $('#h').addEventListener('input', e => edit(b => { b.h = +e.target.value; $('#hO').textContent = b.h; }));
+  $('#pos').addEventListener('change', e => edit(b => {
+    const r = rectOf(b), np = e.target.value;      // keep it where it is on screen
+    b.pos = np;
+    if (np === 'fixed') { b.fx = clamp(r.cx / innerWidth, 0, 1); b.fy = clamp(r.cy / innerHeight, 0, 1); }
+    else { b.dx = Math.round(r.cx - anchor.x); b.dy = Math.round(r.cy - anchor.y); }
+  }));
+  $('#del').addEventListener('click', () => {
+    setLayout(layout.filter(b => b.id !== selected)); selected = null; persist(); rebuild(); syncSel();
+  });
+  $('#add').addEventListener('click', () => {
+    const b = { id:'b' + Date.now(), label:'A', action:'key', key:'a', pos:'follow',
+                dx:0, dy:Math.round(innerHeight * 0.3), w:80, h:80 };
+    layout.push(b); selected = b.id; persist(); rebuild(); syncSel();
+  });
+  $('#addpad').addEventListener('click', () => {
+    const b = { id:'b' + Date.now(), label:'', action:'pad', key:'', pos:'fixed',
+                fx:0.5, fy:0.75, w:Math.round(innerWidth * 0.5), h:Math.round(innerHeight * 0.4) };
+    layout.push(b); selected = b.id; persist(); rebuild(); syncSel();
+  });
+  function fixedAt(cx, cy, W, H) { return { fx:clamp(cx / W, 0, 1), fy:clamp(cy / H, 0, 1) }; }
+  /* four overlapping key squares: a finger on a corner holds two keys, so diagonals work */
+  function dpadItems(cx, cy, s, W, H) {
+    const o = s / 2, id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4);
+    return [['w', 'W', 0, -o], ['a', 'A', -o, 0], ['s', 'S', 0, o], ['d', 'D', o, 0]].map(([k, l, dx, dy], i) =>
+      Object.assign({ id:id + i, label:l, action:'key', key:k, pos:'fixed', w:s, h:s }, fixedAt(cx + dx, cy + dy, W, H)));
+  }
+  $('#adddpad').addEventListener('click', () => {
+    layout.push(...dpadItems(innerWidth * 0.2, innerHeight * 0.6, 120, innerWidth, innerHeight));
+    persist(); rebuild(); syncSel();
+  });
+  function twoHandedLayout(W, H) {
+    const land = W > H, id = 't' + Date.now().toString(36);
+    const dpad = dpadItems(land ? W * 0.17 : W * 0.26, land ? H * 0.6 : H * 0.78, land ? 100 : 90, W, H);
+    const pad = Object.assign({ id:id + 'p', label:'', action:'pad', key:'', pos:'fixed',
+      w:Math.round(land ? W * 0.58 : W * 0.46), h:Math.round(land ? H * 0.92 : H * 0.4) },
+      fixedAt(land ? W * 0.68 : W * 0.77, land ? H * 0.5 : H * 0.78, W, H));
+    const by = land ? H - 60 : H * 0.55;
+    const click = (n, action, x) => Object.assign({ id:id + n, label:'', action, key:'', pos:'fixed', w:80, h:80 }, fixedAt(x, by, W, H));
+    return [pad, ...dpad, click('r', 'right', W - 60), click('l', 'left', W - 150)];
+  }
+  $('#pStart').addEventListener('click', () => {
+    for (const st of STARTERS) {
+      const i = state.presets.findIndex(p => p.id === st.id);
+      if (i >= 0 && !confirm(`Reset "${state.presets[i].name}" to its original layout?`)) continue;
+      if (i >= 0) state.presets.splice(i, 1);
+      state.presets.push(st.make());
+    }
+    switchPreset(STARTERS[0].id);
+  });
+  $('#pTwo').addEventListener('click', () => {
+    const name = (prompt('Name for the two-handed preset?', 'Two-handed') || '').trim();
+    if (!name) return;
+    const big = Math.max(innerWidth, innerHeight), small = Math.min(innerWidth, innerHeight);
+    const p = makePreset(name);
+    p.layouts.landscape = twoHandedLayout(big, small);
+    p.layouts.portrait = twoHandedLayout(small, big);
+    state.presets.push(p); switchPreset(p.id);
+  });
+  $('#reset').addEventListener('click', () => {
+    if (!confirm(`Reset the ${curOrient} layout of "${preset().name}" to the defaults?`)) return;
+    setLayout(clone(DEFAULT_LAYOUT)); selected = null; persist(); rebuild(); syncSel();
+  });
+  const cycle = step => {
+    if (!layout.length) return;
+    const i = layout.findIndex(b => b.id === selected);
+    selected = layout[(i + step + layout.length) % layout.length].id;
+    syncSel(); place();
+  };
+  $('#prev').addEventListener('click', () => cycle(-1));
+  $('#next').addEventListener('click', () => cycle(1));
+
+  /* ---------- presets ---------- */
+  function renderPresets() {
+    const box = $('#presetList'); box.innerHTML = '';
+    for (const p of state.presets) {
+      const b = document.createElement('button');
+      b.className = 'preset' + (p.id === state.current ? ' on' : '');
+      b.textContent = p.name;
+      b.addEventListener('click', () => switchPreset(p.id));
+      box.appendChild(b);
+    }
+    const other = curOrient === 'landscape' ? 'portrait' : 'landscape';
+    $('#pCopy').textContent = `Copy ${other} layout into ${curOrient}`;
+    $('#pDel').disabled = state.presets.length < 2;
+  }
+  function switchPreset(id) {
+    dropAllPointers(); state.current = id; selected = null;
+    loadCurrent(); rebuild(); syncAll(); persist();
+  }
+  $('#pNew').addEventListener('click', () => {
+    const name = (prompt('Name for the new preset?', preset().name + ' copy') || '').trim();
+    if (!name) return;
+    const p = clone(preset()); p.id = uid(); p.name = name;
+    state.presets.push(p); switchPreset(p.id);
+  });
+  $('#pRen').addEventListener('click', () => {
+    const name = (prompt('Rename preset', preset().name) || '').trim();
+    if (!name) return;
+    preset().name = name; syncAll(); persist();
+  });
+  $('#pDel').addEventListener('click', () => {
+    if (state.presets.length < 2 || !confirm(`Delete preset "${preset().name}"?`)) return;
+    state.presets = state.presets.filter(p => p.id !== state.current);
+    switchPreset(state.presets[0].id);
+  });
+  $('#pCopy').addEventListener('click', () => {
+    const other = curOrient === 'landscape' ? 'portrait' : 'landscape';
+    if (!confirm(`Replace this ${curOrient} layout with the ${other} one?`)) return;
+    setLayout(clone(preset().layouts[other])); selected = null; persist(); rebuild(); syncSel();
+  });
+
+  /* ---------- menu plumbing ---------- */
+  const TABS = { B:'paneB', P:'paneP', S:'paneS' };
+  function showTab(which) {
+    for (const k in TABS) {
+      $('#' + TABS[k]).hidden = k !== which;
+      $('#tab' + k).classList.toggle('on', k === which);
+    }
+  }
+  $('#tabB').addEventListener('click', () => showTab('B'));
+  $('#tabP').addEventListener('click', () => showTab('P'));
+  $('#tabS').addEventListener('click', () => { showTab('S'); renderPresets(); });
+  $('#done').addEventListener('click', () => setEditing(false));
+  $('#gear').addEventListener('click', () => setEditing(!editing));
+  $('#fs').addEventListener('click', async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch (e) {}
+  });
+
+  const SPEC = [
+    ['sens', 'r', v => v.toFixed(1)], ['friction', 'r', v => v.toFixed(1)], ['step', 'r', v => v],
+    ['sfriction', 'r', v => v.toFixed(1)],
+    ['ball', 'c'], ['sball', 'c'], ['accel', 'c'], ['stay', 'c'], ['tap', 'c'], ['invert', 'c']
+  ];
+  function syncSettingsUI() {
+    for (const [id, type, fmt] of SPEC) {
+      const el = $('#' + id);
+      if (type === 'c') el.checked = !!settings[id];
+      else { el.value = settings[id]; $('#' + id + 'O').textContent = fmt(settings[id]); }
+    }
+    $('#flip').checked = flipOn;
+  }
+  for (const [id, type, fmt] of SPEC) {
+    const el = $('#' + id);
+    el.addEventListener(type === 'c' ? 'change' : 'input', () => {
+      if (type === 'c') settings[id] = el.checked;
+      else { settings[id] = parseFloat(el.value); $('#' + id + 'O').textContent = fmt(settings[id]); }
+      persist(); refresh();
+    });
+  }
+  $('#flip').addEventListener('change', e => {
+    flipOn = e.target.checked; save(FLIP_KEY, flipOn);
+    vis.classList.toggle('flipped', flipOn); dropAllPointers();
+  });
+
+  function syncAll() {
+    $('#ctx').textContent = `Editing the ${curOrient} layout of "${preset().name}"`;
+    syncSettingsUI(); syncSel(); renderPresets(); updateStatus(); refresh();
+  }
+
+  /* ---------- misc ---------- */
+  document.addEventListener('contextmenu', e => e.preventDefault());
+  addEventListener('resize', () => {
+    if (orient() !== curOrient) {                // rotated: switch to that orientation's layout
+      dropAllPointers(); selected = null; dragging = null;
+      loadCurrent(); rebuild();
+      if (editing) { anchor = { x:innerWidth / 2, y:innerHeight / 2 }; landed = anchor; }
+      syncAll();
+    } else {
+      if (editing && !dragging) { anchor = { x:innerWidth / 2, y:innerHeight / 2 }; landed = anchor; }
+      refresh();
+    }
+  });
+  async function keepAwake() { try { if (navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (e) {} }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') keepAwake();
+    else { send({ t:'release' }); dropAllPointers(); }
+  });
+  keepAwake();
+
+  vis.classList.toggle('flipped', flipOn);
+  if (window.visualViewport) {
+    visualViewport.addEventListener('resize', updateKb);
+    visualViewport.addEventListener('scroll', updateKb);
+  }
+  rebuild(); syncAll(); connect(); pullServer(); persist();
+})();
+</script>
+</body>
+</html>
